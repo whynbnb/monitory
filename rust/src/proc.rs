@@ -266,14 +266,14 @@ pub fn parse_process_table(text: &str) -> Vec<ProcInfo> {
     let i_uid = col(&["UID"]);
     let i_user = col(&["USER"]);
     let i_rss = col(&["RSS", "RES"]);
-    let i_vsz = col(&["VSZ", "VIRT"]);
+    let i_vsz = col(&["VSZ", "VSIZE", "VIRT"]);
     let i_stat = col(&["STAT", "S"]);
     let i_nice = col(&["NI"]);
     let i_pri = col(&["PRI", "PR"]);
     let i_cpu = col(&["%CPU", "CPU%"]);
     let i_name = col(&["NAME", "CMD"]);
     let i_args = col(&["ARGS", "COMMAND"]);
-    let i_threads = col(&["THR", "THREADS"]);
+    let i_threads = col(&["TCNT", "THR", "THREADS"]);
 
     let mut out = Vec::new();
     for line in lines.iter().skip(hdr_idx + 1) {
@@ -531,6 +531,41 @@ mod tests {
         assert_eq!(merged.len(), 2);
         assert_eq!(merged[0].pid, 1);
         assert_eq!(merged[1].pid, 2);
+    }
+
+    #[test]
+    fn parse_toybox_real_columns() {
+        // 与 PrivilegeManager 实际下发的列集合一致：
+        // PID,USER,UID,PPID,STAT,VSZ,RSS,NI,TCNT,NAME,ARGS
+        let text = "PID   USER      UID   PPID STAT     VSZ    RSS NI TCNT NAME                  ARGS\n\
+                    1     root        0      0 S    1074584  12345  0    1 init                  init second_stage\n\
+                    14258 u0_a1499 11499   1024 S    6666666 245400  0   52 com.whynbnb.monitory  com.whynbnb.monitory\n";
+        let list = parse_process_table(text);
+        assert_eq!(list.len(), 2);
+        let app = list.iter().find(|p| p.pid == 14258).expect("应用进程");
+        assert_eq!(app.uid, 11499);
+        assert_eq!(app.ppid, 1024);
+        assert_eq!(app.threads, 52); // TCNT
+        assert_eq!(app.rss_kb, 245400); // KB，无需换算
+        assert_eq!(app.vsize_kb, 6666666);
+        assert_eq!(app.nice, 0);
+        assert!(app.running == false);
+        assert_eq!(app.name, "com.whynbnb.monitory");
+    }
+
+    #[test]
+    fn parse_toybox_default_ps_a() {
+        // Android 默认 `ps -A` 的列：PID USER PPID VSIZE RSS WCHAN ADDR S NAME
+        let text = "PID   USER      PPID  VSIZE  RSS   WCHAN   ADDR  S NAME\n\
+                    1     root         0   25544  2772  SyS_epoll_init 0     S init\n\
+                    14258 u0_a1499     1024 6666666 245400 do_epoll_wait  0 S com.whynbnb.monitory\n";
+        let list = parse_process_table(text);
+        assert_eq!(list.len(), 2);
+        let app = list.iter().find(|p| p.pid == 14258).unwrap();
+        assert_eq!(app.uid, 11499);
+        assert_eq!(app.vsize_kb, 6666666); // VSIZE 别名
+        assert_eq!(app.rss_kb, 245400);
+        assert_eq!(app.name, "com.whynbnb.monitory");
     }
 
     #[test]

@@ -142,14 +142,15 @@ class PrivilegeManager(private val context: Context) {
             return
         }
         Thread {
-            // 注意：不同版本 toybox 支持的列名不同（线程数列为 THREADS，THR 可能不被识别）。
-            // 因此优先尝试最完整的列集合，失败后逐步降级，最后回退到不带 -o 的 ps。
+            // 注意：不同版本 toybox 支持的列名不同。
+            // Android toybox 的线程数列名为 TCNT（不是 THREADS/THR）；
+            // 列名不被识别时 toybox 会打印帮助文本，因此下面还会校验输出确实是进程表。
             val columns = listOf(
-                "USER,UID,PID,PPID,STAT,VSZ,RSS,NI,PRI,THREADS,NAME,ARGS",
-                "USER,UID,PID,PPID,STAT,VSZ,RSS,NI,PRI,THREADS,NAME",
-                "USER,PID,PPID,STAT,VSZ,RSS,NI,PRI,THREADS,NAME",
-                "PID,PPID,STAT,VSZ,RSS,NI,PRI,THREADS,NAME",
-                "USER,PID,PPID,STAT,VSZ,RSS,NI,NAME",
+                "PID,USER,UID,PPID,STAT,VSZ,RSS,NI,TCNT,NAME,ARGS",
+                "PID,USER,UID,PPID,STAT,VSZ,RSS,NI,TCNT,NAME",
+                "PID,USER,PPID,STAT,VSZ,RSS,NI,TCNT,NAME",
+                "PID,PPID,STAT,VSZ,RSS,NI,TCNT,NAME",
+                "PID,USER,STAT,VSZ,RSS,NAME",
             )
             val candidates = buildList {
                 for (c in columns) add("ps -A -o $c")
@@ -158,7 +159,7 @@ class PrivilegeManager(private val context: Context) {
             var text: String? = null
             for (cmd in candidates) {
                 val r = provider.exec(context, cmd, 8000)
-                if (r.ok && r.stdout.lines().any { it.contains("PID") }) {
+                if (r.ok && looksLikeProcessTable(r.stdout)) {
                     text = r.stdout
                     break
                 }
@@ -191,6 +192,30 @@ class PrivilegeManager(private val context: Context) {
                 result.success(okJson(r.ok && r.code == 0, if (r.ok) "已执行：$cmd" else r.stderr))
             }
         }.start()
+    }
+
+    /**
+     * 判断输出是否像 `ps` 的进程表，而不是帮助文本。
+     * toybox 在列名不被识别时会打印帮助（其中也含 "PID" 字样），需要排除。
+     */
+    private fun looksLikeProcessTable(text: String): Boolean {
+        val lines = text.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toList()
+        if (lines.size < 2) return false
+        if (lines.any { it.startsWith("usage:", ignoreCase = true) }) return false
+        if (lines.any { it.contains("field types", ignoreCase = true) }) return false
+        val headerIdx = lines.indexOfFirst { l ->
+            val t = l.split(Regex("\\s+"))
+            t.contains("PID") && t.any { it == "NAME" || it == "ARGS" || it == "CMD" }
+        }
+        if (headerIdx < 0) return false
+        val colCount = lines[headerIdx].split(Regex("\\s+")).size
+        return lines.drop(headerIdx + 1).any { l ->
+            val t = l.split(Regex("\\s+"))
+            t.size >= colCount && t.any { it.toIntOrNull() != null }
+        }
     }
 
     private fun shellJson(r: ShellResult): String = JSONObject().apply {
