@@ -81,6 +81,11 @@ class _ProcessPageState extends ConsumerState<ProcessPage> {
         title: const Text('进程'),
         actions: [
           IconButton(
+            tooltip: '诊断',
+            onPressed: _showDiagnostics,
+            icon: const Icon(Icons.bug_report_outlined),
+          ),
+          IconButton(
             tooltip: '刷新',
             onPressed: () => ref.read(processProvider.notifier).tick(),
             icon: const Icon(Icons.refresh),
@@ -236,10 +241,13 @@ class _ProcessPageState extends ConsumerState<ProcessPage> {
   Widget _list(ProcessSnapshot snap, Map<int, AppInfo> catalog) {
     final list = _filtered(snap, catalog);
     if (list.isEmpty) {
-      return const EmptyHint(
-        icon: Icons.filter_alt_off,
-        title: '没有匹配的进程',
-        message: '试试调整筛选或搜索条件',
+      final hiddenByFilter = snap.processes.isNotEmpty;
+      return EmptyHint(
+        icon: hiddenByFilter ? Icons.filter_alt_off : Icons.search_off,
+        title: hiddenByFilter ? '没有匹配的进程' : '未获取到进程',
+        message: hiddenByFilter
+            ? '试试调整筛选或搜索条件${_appsOnly ? "（可关闭“仅应用”）" : ""}'
+            : '请检查权限通道是否可用，或点击右上角“诊断”查看原始 ps 输出',
       );
     }
     return ListView.separated(
@@ -320,6 +328,126 @@ class _ProcessPageState extends ConsumerState<ProcessPage> {
       showDragHandle: true,
       isScrollControlled: true,
       builder: (ctx) => _ProcessDetailSheet(proc: p, app: app),
+    );
+  }
+
+  void _showDiagnostics() {
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => const _DiagnosticsSheet(),
+    );
+  }
+}
+
+/// 诊断面板：展示当前权限状态、生效通道与原始 `ps` 输出，便于排查提权通道问题。
+class _DiagnosticsSheet extends ConsumerStatefulWidget {
+  const _DiagnosticsSheet();
+
+  @override
+  ConsumerState<_DiagnosticsSheet> createState() => _DiagnosticsSheetState();
+}
+
+class _DiagnosticsSheetState extends ConsumerState<_DiagnosticsSheet> {
+  String? _id;
+  String? _ps;
+  String? _err;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final bridge = NativeBridge.instance;
+    final id = await bridge.exec('id');
+    final text = await bridge.processTable();
+    final parsed = (text != null && text.trim().isNotEmpty)
+        ? await parseProcessTable(text: text)
+        : const <ProcInfo>[];
+    if (!mounted) return;
+    setState(() {
+      _id = 'ok=${id.ok} code=${id.code}\n'
+          'stdout: ${id.stdout.trim()}\n'
+          'stderr: ${id.stderr.trim()}';
+      _ps = text == null
+          ? '（未返回进程表，可能未提权或命令失败）'
+          : '解析到 ${parsed.length} 个进程\n\n'
+              '${text.length > 4000 ? '${text.substring(0, 4000)}\n…（已截断）' : text}';
+      _loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final st = ref.watch(privilegeProvider);
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.8,
+      maxChildSize: 0.95,
+      builder: (ctx, scroll) => ListView(
+        controller: scroll,
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
+        children: [
+          Text('诊断', style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 12),
+          Panel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                InfoRow('生效通道', st.activeName, dense: true),
+                for (final p in st.providers)
+                  InfoRow(p.displayName,
+                      '${p.available ? "可用" : "不可用"} · ${p.detail}',
+                      dense: true),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          const SectionHeader('提权执行身份 (id)', icon: Icons.badge_outlined),
+          Panel(
+            child: SelectableText(
+              _id ?? '加载中…',
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+            ),
+          ),
+          const SizedBox(height: 16),
+          const SectionHeader('原始进程表 (ps)', icon: Icons.list_alt),
+          Panel(
+            child: _loading
+                ? const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(16),
+                      child: CircularProgressIndicator(),
+                    ),
+                  )
+                : SelectableText(
+                    _ps ?? _err ?? '—',
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 11,
+                      height: 1.35,
+                    ),
+                  ),
+          ),
+          const SizedBox(height: 16),
+          OutlinedButton.icon(
+            onPressed: () {
+              setState(() {
+                _loading = true;
+                _id = null;
+                _ps = null;
+              });
+              _load();
+            },
+            icon: const Icon(Icons.refresh),
+            label: const Text('重新检测'),
+          ),
+        ],
+      ),
     );
   }
 }

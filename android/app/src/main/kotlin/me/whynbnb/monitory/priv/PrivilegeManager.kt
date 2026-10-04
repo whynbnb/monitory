@@ -142,12 +142,19 @@ class PrivilegeManager(private val context: Context) {
             return
         }
         Thread {
-            val candidates = listOf(
-                "ps -A -o USER,UID,PID,PPID,STAT,VSZ,RSS,NI,PRI,THR,NAME" +
-                    if (Build.VERSION.SDK_INT >= 26) ",ARGS" else "",
-                "ps -A -o USER,PID,PPID,STAT,VSZ,RSS,NI,PRI,THR,NAME",
-                "ps -A",
+            // 注意：不同版本 toybox 支持的列名不同（线程数列为 THREADS，THR 可能不被识别）。
+            // 因此优先尝试最完整的列集合，失败后逐步降级，最后回退到不带 -o 的 ps。
+            val columns = listOf(
+                "USER,UID,PID,PPID,STAT,VSZ,RSS,NI,PRI,THREADS,NAME,ARGS",
+                "USER,UID,PID,PPID,STAT,VSZ,RSS,NI,PRI,THREADS,NAME",
+                "USER,PID,PPID,STAT,VSZ,RSS,NI,PRI,THREADS,NAME",
+                "PID,PPID,STAT,VSZ,RSS,NI,PRI,THREADS,NAME",
+                "USER,PID,PPID,STAT,VSZ,RSS,NI,NAME",
             )
+            val candidates = buildList {
+                for (c in columns) add("ps -A -o $c")
+                add("ps -A")
+            }
             var text: String? = null
             for (cmd in candidates) {
                 val r = provider.exec(context, cmd, 8000)

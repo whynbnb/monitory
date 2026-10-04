@@ -346,15 +346,39 @@ pub fn parse_process_table(text: &str) -> Vec<ProcInfo> {
 }
 
 fn parse_user(u: &str) -> i32 {
-    match u {
-        "root" => 0,
-        "system" => 1000,
-        "radio" => 1001,
-        "shell" => 2000,
-        "log" => 1007,
-        "nobody" => 9999,
-        _ => -1,
+    let u = u.trim();
+    if let Ok(n) = u.parse::<i32>() {
+        return n;
     }
+    match u {
+        "root" => return 0,
+        "system" => return 1000,
+        "radio" => return 1001,
+        "log" => return 1007,
+        "shell" => return 2000,
+        "nobody" => return 9999,
+        _ => {}
+    }
+    // Android 的 USER 列形如 u0_a123 / u10_a45 / u0_s10 / u0_i20，
+    // 其中 u<userId>_a<appId> 对应的真实 uid = userId * 100000 + 10000 + appId。
+    if let Some(rest) = u.strip_prefix('u') {
+        let mut parts = rest.splitn(2, '_');
+        if let (Some(user_part), Some(kind_part)) = (parts.next(), parts.next()) {
+            if let Ok(user_id) = user_part.parse::<i64>() {
+                let mut ch = kind_part.chars();
+                let kind = ch.next().unwrap_or('a');
+                let digits: String = ch.collect();
+                if let Ok(app_id) = digits.parse::<i64>() {
+                    let base = match kind {
+                        'a' => 10000, // 普通应用 uid 从 10000 起
+                        _ => 0,       // s / i 等类型按原值
+                    };
+                    return (user_id * 100000 + base + app_id) as i32;
+                }
+            }
+        }
+    }
+    -1
 }
 
 /// 解析 `1024` / `1.2M` / `3G` / `512K` 等为 KB。
@@ -373,9 +397,13 @@ fn parse_size_kb(s: &str) -> Option<i64> {
     Some((v * unit) as i64)
 }
 
-/// 合并“提权来源”的进程列表与本地 /proc 列表，提权来源优先，本地补充缺失字段。
+/// 合并“提权来源”的进程列表与本地 /proc 列表：
+/// 以提权来源为主，用本地数据补齐缺失字段；本地独有的进程也会并入（并集），
+/// 避免提权解析失败或字段不兼容时列表为空。
 pub fn merge_processes(mut elevated: Vec<ProcInfo>, local: &[ProcInfo]) -> Vec<ProcInfo> {
     let local_map: HashMap<i32, &ProcInfo> = local.iter().map(|p| (p.pid, p)).collect();
+    let elevated_pids: std::collections::HashSet<i32> =
+        elevated.iter().map(|p| p.pid).collect();
     for p in elevated.iter_mut() {
         if let Some(l) = local_map.get(&p.pid) {
             if p.uid < 0 {
@@ -401,6 +429,11 @@ pub fn merge_processes(mut elevated: Vec<ProcInfo>, local: &[ProcInfo]) -> Vec<P
             p.cgroup = l.cgroup.clone();
             p.kernel_thread = l.kernel_thread;
             p.is_self = l.is_self;
+        }
+    }
+    for l in local {
+        if !elevated_pids.contains(&l.pid) {
+            elevated.push(l.clone());
         }
     }
     elevated.sort_by_key(|p| p.pid);
@@ -469,9 +502,35 @@ mod tests {
         assert_eq!(list[0].uid, 0);
         assert_eq!(list[0].nice, 0);
         assert_eq!(list[1].pid, 5678);
-        assert_eq!(list[1].uid, -1); // u0_a123 无法直接映射
+        assert_eq!(list[1].uid, 10123); // u0_a123 -> 0*100000 + 10000 + 123
         assert_eq!(list[1].nice, 10);
         assert!(list[1].cmdline.contains("com.example.app"));
+    }
+
+    #[test]
+    fn parse_aosp_user_column() {
+        assert_eq!(parse_user("u0_a123"), 10123);
+        assert_eq!(parse_user("u10_a45"), 1010045);
+        assert_eq!(parse_user("u0_a500"), 10500);
+        assert_eq!(parse_user("1000"), 1000);
+        assert_eq!(parse_user("root"), 0);
+        assert_eq!(parse_user("system"), 1000);
+        assert_eq!(parse_user("shell"), 2000);
+        assert_eq!(parse_user("unknown"), -1);
+    }
+
+    #[test]
+    fn merge_is_a_union() {
+        // elevated 里没有的本地进程应被并入，避免列表为空
+        let local = vec![
+            ProcInfo { pid: 1, uid: 0, name: "init".into(), ..Default::default() },
+            ProcInfo { pid: 2, uid: 0, name: "kthreadd".into(), ..Default::default() },
+        ];
+        let elevated = vec![ProcInfo { pid: 1, name: "init".into(), ..Default::default() }];
+        let merged = merge_processes(elevated, &local);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].pid, 1);
+        assert_eq!(merged[1].pid, 2);
     }
 
     #[test]
