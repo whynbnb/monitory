@@ -340,6 +340,27 @@ pub fn parse_process_table(text: &str) -> Vec<ProcInfo> {
         if p.cmdline.is_empty() {
             p.cmdline = p.name.clone();
         }
+
+        // 请求 TCNT/TID 时 toybox 会为每个线程输出一行，PID 与 NAME 都复用父进程，
+        // 因此需要按 PID 合并：只保留首行，线程数优先取 TCNT，否则按行数累加。
+        if let Some(existing) = out.iter_mut().find(|q: &&mut ProcInfo| q.pid == pid) {
+            if i_threads.is_some() {
+                existing.threads = existing.threads.max(p.threads);
+            } else {
+                existing.threads += 1;
+            }
+            if existing.cpu_percent <= 0.0 {
+                existing.cpu_percent = p.cpu_percent;
+            }
+            if existing.rss_kb == 0 {
+                existing.rss_kb = p.rss_kb;
+            }
+            continue;
+        }
+        // 无 TCNT 列且为单行进程时，至少视为 1 个线程
+        if i_threads.is_none() && p.threads == 0 {
+            p.threads = 1;
+        }
         out.push(p);
     }
     out
@@ -566,6 +587,23 @@ mod tests {
         assert_eq!(app.vsize_kb, 6666666); // VSIZE 别名
         assert_eq!(app.rss_kb, 245400);
         assert_eq!(app.name, "com.whynbnb.monitory");
+    }
+
+    #[test]
+    fn dedup_thread_rows() {
+        // 请求 TCNT 时 toybox 每个线程输出一行，PID/NAME 复用进程值。
+        // 这里 3 行同属 PID 100，应合并为一条。
+        let text = "PID   USER   UID   PPID STAT   VSZ    RSS NI TCNT %CPU NAME        ARGS\n\
+                    100   u0_a1  10001 1    S    1000   500  0  3    1.5  com.app     com.app\n\
+                    100   u0_a1  10001 1    S    1000   500  0  3    1.5  com.app     com.app\n\
+                    100   u0_a1  10001 1    S    1000   500  0  3    1.5  com.app     com.app\n\
+                    200   u0_a2  10002 1    S    2000   800  0  1    0.0  other       other\n";
+        let list = parse_process_table(text);
+        assert_eq!(list.len(), 2);
+        let app = list.iter().find(|p| p.pid == 100).unwrap();
+        assert_eq!(app.threads, 3);
+        assert!((app.cpu_percent - 1.5).abs() < 0.001);
+        assert_eq!(app.uid, 10001);
     }
 
     #[test]

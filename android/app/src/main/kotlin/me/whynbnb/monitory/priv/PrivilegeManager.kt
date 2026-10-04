@@ -145,12 +145,14 @@ class PrivilegeManager(private val context: Context) {
             // 注意：不同版本 toybox 支持的列名不同。
             // Android toybox 的线程数列名为 TCNT（不是 THREADS/THR）；
             // 列名不被识别时 toybox 会打印帮助文本，因此下面还会校验输出确实是进程表。
+            // 请求 TCNT 会让 toybox 为每个线程输出一行，由 Rust 侧按 PID 合并去重。
             val columns = listOf(
+                "PID,USER,UID,PPID,STAT,VSZ,RSS,NI,TCNT,%CPU,NAME,ARGS",
+                "PID,USER,UID,PPID,STAT,VSZ,RSS,NI,TCNT,%CPU,NAME",
                 "PID,USER,UID,PPID,STAT,VSZ,RSS,NI,TCNT,NAME,ARGS",
-                "PID,USER,UID,PPID,STAT,VSZ,RSS,NI,TCNT,NAME",
-                "PID,USER,PPID,STAT,VSZ,RSS,NI,TCNT,NAME",
                 "PID,PPID,STAT,VSZ,RSS,NI,TCNT,NAME",
                 "PID,USER,STAT,VSZ,RSS,NAME",
+                "PID,USER,PPID,VSIZE,RSS,S,NAME",
             )
             val candidates = buildList {
                 for (c in columns) add("ps -A -o $c")
