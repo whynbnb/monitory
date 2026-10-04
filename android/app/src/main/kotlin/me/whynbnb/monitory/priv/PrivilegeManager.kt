@@ -1,0 +1,209 @@
+package me.whynbnb.monitory.priv
+
+import android.content.Context
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * 统一提权入口：自动探测可用通道，按能力从高到低选择，并对外暴露
+ * 一个稳定的 MethodChannel，供 Dart 侧调用。
+ */
+class PrivilegeManager(private val context: Context) {
+
+    companion object {
+        const val CHANNEL = "me.whynbnb.monitory/priv"
+    }
+
+    private val root = RootProvider()
+    private val dhizuku = DhizukuProvider()
+    private val shizuku = ShizukuProvider()
+    private val adb = AdbProvider()
+
+    /** 用户偏好的通道优先级（方法名），默认按能力降序。 */
+    private val providers: List<ShellProvider> = listOf(root, dhizuku, shizuku, adb)
+
+    private val main = Handler(Looper.getMainLooper())
+
+    /** 按优先级返回首个 ready 的通道。 */
+    private fun activeProvider(): ShellProvider? =
+        providers.sortedByDescending { it.level }.firstOrNull { it.isReady(context) }
+
+    fun handle(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "status" -> result.success(statusJson())
+            "exec" -> exec(call, result)
+            "requestPermission" -> requestPermission(call, result)
+            "processTable" -> processTable(result)
+            "kill" -> kill(call, result)
+            "adbPublicKey" -> result.success(adb.authorizedKey())
+            "apps" -> appsJson(result)
+            "appOps" -> result.success("")
+            else -> result.notImplemented()
+        }
+    }
+
+    /** 已安装应用列表（包名 + uid + 标签 + 是否系统应用），用于进程归属展示。 */
+    private fun appsJson(result: MethodChannel.Result) {
+        Thread {
+            val arr = JSONArray()
+            try {
+                val pm = context.packageManager
+                @Suppress("DEPRECATION")
+                val packages = pm.getInstalledPackages(0)
+                for (pi in packages) {
+                    val app = pi.applicationInfo ?: continue
+                    arr.put(JSONObject().apply {
+                        put("packageName", pi.packageName)
+                        put("uid", app.uid)
+                        put("label", pm.getApplicationLabel(app).toString())
+                        put("system", (app.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0)
+                        put("versionName", pi.versionName ?: "")
+                        put("enabled", app.enabled)
+                    })
+                }
+            } catch (_: Throwable) {
+            }
+            main.post { result.success(arr.toString()) }
+        }.start()
+    }
+
+    private fun providerOf(method: String?): ShellProvider? =
+        providers.firstOrNull { it.method == method }
+
+    private fun statusJson(): String {
+        val arr = JSONArray()
+        for (p in providers) {
+            val probe = try {
+                p.probe(context)
+            } catch (e: Throwable) {
+                ProviderProbe(p.method, p.level, false, false, false, "探测失败：${e.message}")
+            }
+            arr.put(JSONObject().apply {
+                put("method", probe.method)
+                put("level", probe.level)
+                put("installed", probe.installed)
+                put("running", probe.running)
+                put("granted", probe.granted)
+                put("available", probe.available)
+                put("detail", probe.detail)
+            })
+        }
+        val active = activeProvider()
+        return JSONObject().apply {
+            put("providers", arr)
+            put("activeMethod", active?.method ?: "normal")
+            put("activeLevel", active?.level ?: 0)
+            put("elevated", active != null)
+        }.toString()
+    }
+
+    private fun exec(call: MethodCall, result: MethodChannel.Result) {
+        val cmd = call.argument<String>("command") ?: ""
+        val timeout = (call.argument<Number>("timeoutMs")?.toLong()) ?: 8000L
+        val provider = activeProvider()
+        if (provider == null) {
+            result.success(errJson("当前无提权通道，仅可使用普通权限"))
+            return
+        }
+        Thread {
+            val r = provider.exec(context, cmd, timeout)
+            main.post { result.success(shellJson(r)) }
+        }.start()
+    }
+
+    private fun requestPermission(call: MethodCall, result: MethodChannel.Result) {
+        val method = call.argument<String>("method")
+        when (method) {
+            "shizuku" -> {
+                val ok = shizuku.requestPermission(1001)
+                result.success(ok)
+            }
+            "dhizuku" -> dhizuku.requestPermission(context) { granted ->
+                main.post { result.success(granted) }
+            }
+            "adb" -> result.success(adb.probe(context).available)
+            else -> result.success(false)
+        }
+    }
+
+    /**
+     * 返回提权通道的进程表文本（交给 Rust 解析）；无提权时返回 null，
+     * 由 Rust 走本地 /proc。
+     */
+    private fun processTable(result: MethodChannel.Result) {
+        val provider = activeProvider()
+        if (provider == null) {
+            result.success(null)
+            return
+        }
+        Thread {
+            val candidates = listOf(
+                "ps -A -o USER,UID,PID,PPID,STAT,VSZ,RSS,NI,PRI,THR,NAME" +
+                    if (Build.VERSION.SDK_INT >= 26) ",ARGS" else "",
+                "ps -A -o USER,PID,PPID,STAT,VSZ,RSS,NI,PRI,THR,NAME",
+                "ps -A",
+            )
+            var text: String? = null
+            for (cmd in candidates) {
+                val r = provider.exec(context, cmd, 8000)
+                if (r.ok && r.stdout.lines().any { it.contains("PID") }) {
+                    text = r.stdout
+                    break
+                }
+            }
+            main.post { result.success(text) }
+        }.start()
+    }
+
+    private fun kill(call: MethodCall, result: MethodChannel.Result) {
+        val pid = call.argument<Number>("pid")?.toInt() ?: -1
+        val signal = call.argument<Number>("signal")?.toInt() ?: 9
+        val pkg = call.argument<String>("packageName")
+        val provider = activeProvider()
+        if (provider == null) {
+            result.success(errJson("需要提权才能结束其它应用进程"))
+            return
+        }
+        Thread {
+            val cmd = when {
+                !pkg.isNullOrBlank() -> "am force-stop $pkg"
+                pid > 1 -> "kill -$signal $pid"
+                else -> ""
+            }
+            if (cmd.isEmpty()) {
+                main.post { result.success(errJson("参数无效")) }
+                return@Thread
+            }
+            val r = provider.exec(context, cmd, 8000)
+            main.post {
+                result.success(okJson(r.ok && r.code == 0, if (r.ok) "已执行：$cmd" else r.stderr))
+            }
+        }.start()
+    }
+
+    private fun shellJson(r: ShellResult): String = JSONObject().apply {
+        put("ok", r.ok && r.code == 0)
+        put("stdout", r.stdout)
+        put("stderr", r.stderr)
+        put("code", r.code)
+    }.toString()
+
+    private fun okJson(ok: Boolean, msg: String): String = JSONObject().apply {
+        put("ok", ok)
+        put("stdout", "")
+        put("stderr", msg)
+        put("code", if (ok) 0 else -1)
+    }.toString()
+
+    private fun errJson(msg: String): String = JSONObject().apply {
+        put("ok", false)
+        put("stdout", "")
+        put("stderr", msg)
+        put("code", -1)
+    }.toString()
+}
