@@ -42,12 +42,16 @@ class PrivilegeManager(private val context: Context) {
             "kill" -> kill(call, result)
             "adbPublicKey" -> result.success(adb.authorizedKey())
             "apps" -> appsJson(result)
-            "appOps" -> result.success("")
+            "icon" -> icon(call, result)
+            "appOps" -> appOps(result)
             else -> result.notImplemented()
         }
     }
 
-    /** 已安装应用列表（包名 + uid + 标签 + 是否系统应用），用于进程归属展示。 */
+    /**
+     * 已安装应用列表（包名 + uid + 标签 + 是否系统应用），用于进程归属展示。
+     * PackageManager 查询可能较慢，放到后台线程执行。
+     */
     private fun appsJson(result: MethodChannel.Result) {
         Thread {
             val arr = JSONArray()
@@ -69,6 +73,37 @@ class PrivilegeManager(private val context: Context) {
             } catch (_: Throwable) {
             }
             main.post { result.success(arr.toString()) }
+        }.start()
+    }
+
+    /**
+     * 获取应用图标，返回 `data:image/png;base64,...`。
+     * 优先读磁盘缓存，未命中则解码并写入缓存。缓存为空时做一次批量清理。
+     */
+    private fun icon(call: MethodCall, result: MethodChannel.Result) {
+        val pkg = call.argument<String>("packageName") ?: run {
+            result.success(null); return
+        }
+        Thread {
+            val data = IconStore.get(context, pkg)
+            main.post { result.success(data) }
+        }.start()
+    }
+
+    /** 应用启用状态（uid -> enabled），用于提示被冻结/停用的应用。 */
+    private fun appOps(result: MethodChannel.Result) {
+        Thread {
+            val obj = JSONObject()
+            try {
+                val pm = context.packageManager
+                @Suppress("DEPRECATION")
+                for (pi in pm.getInstalledPackages(0)) {
+                    val app = pi.applicationInfo ?: continue
+                    obj.put(app.uid.toString(), app.enabled)
+                }
+            } catch (_: Throwable) {
+            }
+            main.post { result.success(obj.toString()) }
         }.start()
     }
 

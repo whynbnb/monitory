@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -5,6 +7,7 @@ import '../core/native_bridge.dart';
 import '../rust/api.dart';
 import '../rust/proc.dart';
 import '../state/app_state.dart';
+import '../state/icon_state.dart';
 import '../util/format.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -21,6 +24,17 @@ extension on ProcSort {
       };
 }
 
+/// 进程范围筛选。
+enum ProcScope { all, apps, system }
+
+extension on ProcScope {
+  String get label => switch (this) {
+        ProcScope.all => '全部',
+        ProcScope.apps => '应用',
+        ProcScope.system => '系统',
+      };
+}
+
 class ProcessPage extends ConsumerStatefulWidget {
   const ProcessPage({super.key});
 
@@ -30,24 +44,57 @@ class ProcessPage extends ConsumerStatefulWidget {
 
 class _ProcessPageState extends ConsumerState<ProcessPage> {
   final _search = TextEditingController();
+  final _scroll = ScrollController();
+
   ProcSort _sort = ProcSort.cpu;
+  ProcScope _scope = ProcScope.apps;
   bool _descending = true;
-  bool _appsOnly = true;
   bool _showKernel = false;
+
+  /// 顶部统计/搜索/筛选是否展开。仅当列表位于最顶部时展开。
+  bool _headerExpanded = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_onScroll);
+  }
 
   @override
   void dispose() {
+    _scroll.removeListener(_onScroll);
+    _scroll.dispose();
     _search.dispose();
     super.dispose();
   }
 
-  List<ProcInfo> _filtered(ProcessSnapshot snap, Map<int, AppInfo> catalog) {
+  void _onScroll() {
+    // 只在贴近顶部时展开；一旦开始下滑就折叠，滚回顶部再展开。
+    final atTop = _scroll.offset <= 2.0;
+    if (atTop != _headerExpanded) {
+      setState(() => _headerExpanded = atTop);
+    }
+  }
+
+  List<ProcInfo> _filtered(ProcessSnapshot snap, AppCatalog catalog) {
     final q = _search.text.trim().toLowerCase();
     var list = snap.processes.where((p) {
-      if (!_showKernel && p.kernelThread) return false;
-      if (_appsOnly && p.uid < 10000) return false;
+      // 内核线程单独开关控制
+      if (p.kernelThread) {
+        if (!_showKernel) return false;
+      } else {
+        final isApp = p.uid >= 10000;
+        switch (_scope) {
+          case ProcScope.apps:
+            if (!isApp) return false;
+          case ProcScope.system:
+            if (isApp) return false;
+          case ProcScope.all:
+            break;
+        }
+      }
       if (q.isEmpty) return true;
-      final app = catalog[p.uid];
+      final app = catalog.byUidOrNull(p.uid);
       return p.name.toLowerCase().contains(q) ||
           p.pid.toString().contains(q) ||
           p.uid.toString().contains(q) ||
@@ -74,7 +121,7 @@ class _ProcessPageState extends ConsumerState<ProcessPage> {
   @override
   Widget build(BuildContext context) {
     final procState = ref.watch(processProvider);
-    final catalog = ref.watch(appCatalogProvider).value ?? const {};
+    final catalog = ref.watch(appCatalogProvider).value ?? AppCatalog.empty;
 
     return Scaffold(
       appBar: AppBar(
@@ -94,16 +141,34 @@ class _ProcessPageState extends ConsumerState<ProcessPage> {
       ),
       body: procState.snapshot == null
           ? const Center(child: CircularProgressIndicator())
-          : Column(
-              children: [
-                _summary(procState.snapshot!),
-                _toolbar(),
-                const Divider(height: 1),
-                Expanded(
-                  child: _list(procState.snapshot!, catalog),
-                ),
-              ],
-            ),
+          : _body(procState.snapshot!, catalog),
+    );
+  }
+
+  Widget _body(ProcessSnapshot snap, AppCatalog catalog) {
+    // 展开时按自然高度显示，折叠时收为 0；用 AnimatedSize 平滑过渡。
+    // 折叠后仅列表可见，且列表始终贴顶（不会在下方留白）。
+    return Column(
+      children: [
+        ClipRect(
+          child: AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: _headerExpanded
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _summary(snap),
+                      _toolbar(),
+                      const Divider(height: 1),
+                    ],
+                  )
+                : const SizedBox(width: double.infinity),
+          ),
+        ),
+        Expanded(child: _list(snap, catalog)),
+      ],
     );
   }
 
@@ -114,14 +179,12 @@ class _ProcessPageState extends ConsumerState<ProcessPage> {
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
       child: Row(
         children: [
-          _metric('CPU', '${Fmt.num2(cpu)}%', cpu / 100,
-              '${snap.ncpu} 核'),
+          _metric('CPU', '${Fmt.num2(cpu)}%', cpu / 100, '${snap.ncpu} 核'),
           const SizedBox(width: Dim.gap),
           _metric('内存', Fmt.percent(mem.usedPercent), mem.usedPercent / 100,
               Fmt.kb(mem.usedKb)),
           const SizedBox(width: Dim.gap),
-          _metric('进程', '${snap.totalCount}', 0,
-              '运行 ${snap.runningCount}'),
+          _metric('进程', '${snap.totalCount}', 0, '运行 ${snap.runningCount}'),
         ],
       ),
     );
@@ -135,10 +198,8 @@ class _ProcessPageState extends ConsumerState<ProcessPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(title,
-                style: Theme.of(context)
-                    .textTheme
-                    .labelSmall
-                    ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant)),
             const SizedBox(height: 2),
             Text(value,
                 style: Theme.of(context)
@@ -185,20 +246,16 @@ class _ProcessPageState extends ConsumerState<ProcessPage> {
             children: [
               _sortButton(),
               const SizedBox(width: 8),
-              FilterChip(
-                label: const Text('仅应用'),
-                selected: _appsOnly,
-                onSelected: (v) => setState(() => _appsOnly = v),
+              Expanded(child: _scopeSelector()),
+              const SizedBox(width: 4),
+              IconButton(
                 visualDensity: VisualDensity.compact,
+                tooltip: _showKernel ? '隐藏内核线程' : '显示内核线程',
+                onPressed: () => setState(() => _showKernel = !_showKernel),
+                icon: Icon(_showKernel
+                    ? Icons.memory
+                    : Icons.memory_outlined),
               ),
-              const SizedBox(width: 6),
-              FilterChip(
-                label: const Text('内核'),
-                selected: _showKernel,
-                onSelected: (v) => setState(() => _showKernel = v),
-                visualDensity: VisualDensity.compact,
-              ),
-              const Spacer(),
               IconButton(
                 visualDensity: VisualDensity.compact,
                 tooltip: _descending ? '降序' : '升序',
@@ -211,6 +268,23 @@ class _ProcessPageState extends ConsumerState<ProcessPage> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _scopeSelector() {
+    return SegmentedButton<ProcScope>(
+      segments: ProcScope.values
+          .map((s) => ButtonSegment(value: s, label: Text(s.label)))
+          .toList(),
+      selected: {_scope},
+      showSelectedIcon: false,
+      style: ButtonStyle(
+        visualDensity: VisualDensity.compact,
+        padding: WidgetStatePropertyAll(
+          const EdgeInsets.symmetric(horizontal: 6),
+        ),
+      ),
+      onSelectionChanged: (set) => setState(() => _scope = set.first),
     );
   }
 
@@ -238,7 +312,7 @@ class _ProcessPageState extends ConsumerState<ProcessPage> {
     );
   }
 
-  Widget _list(ProcessSnapshot snap, Map<int, AppInfo> catalog) {
+  Widget _list(ProcessSnapshot snap, AppCatalog catalog) {
     final list = _filtered(snap, catalog);
     if (list.isEmpty) {
       final hiddenByFilter = snap.processes.isNotEmpty;
@@ -246,45 +320,43 @@ class _ProcessPageState extends ConsumerState<ProcessPage> {
         icon: hiddenByFilter ? Icons.filter_alt_off : Icons.search_off,
         title: hiddenByFilter ? '没有匹配的进程' : '未获取到进程',
         message: hiddenByFilter
-            ? '试试调整筛选或搜索条件${_appsOnly ? "（可关闭“仅应用”）" : ""}'
+            ? '试试调整范围、筛选或搜索条件'
             : '请检查权限通道是否可用，或点击右上角“诊断”查看原始 ps 输出',
       );
     }
-    return ListView.separated(
-      itemCount: list.length,
-      padding: const EdgeInsets.only(bottom: 24),
-      separatorBuilder: (_, _) => const Divider(indent: 68, height: 1),
-      itemBuilder: (context, i) => _row(list[i], catalog[list[i].uid]),
+    // 滚动折叠：始终贴回顶部（负 offset 在滚动视图中按 0 处理）。
+    return NotificationListener<ScrollNotification>(
+      onNotification: (_) => false,
+      child: ListView.separated(
+        controller: _scroll,
+        itemCount: list.length,
+        padding: EdgeInsets.zero,
+        separatorBuilder: (_, _) => const Divider(indent: 76, height: 1),
+        itemBuilder: (context, i) => _row(list[i], catalog),
+      ),
     );
   }
 
-  Widget _row(ProcInfo p, AppInfo? app) {
+  Widget _row(ProcInfo p, AppCatalog catalog) {
     final scheme = Theme.of(context).colorScheme;
+    final app = catalog.byUidOrNull(p.uid);
     final label = app?.label.isNotEmpty == true ? app!.label : shortName(p.name);
     final sub = StringBuffer('PID ${p.pid}');
     if (p.uid >= 0) sub.write('  ·  UID ${p.uid}');
     if (p.threads > 0) sub.write('  ·  ${p.threads} 线程');
 
     return ListTile(
-      onTap: () => _showDetail(p, app),
-      leading: CircleAvatar(
-        radius: 20,
-        backgroundColor: scheme.surfaceContainerHighest,
-        child: p.kernelThread
-            ? Icon(Icons.memory, size: 20, color: scheme.onSurfaceVariant)
-            : Text(
-                label.characters.first.toUpperCase(),
-                style: TextStyle(
-                  color: scheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
+      onTap: () => _showDetail(p, app, catalog),
+      leading: _AppAvatar(
+        kernel: p.kernelThread,
+        label: label,
+        packageName: app?.packageName ??
+            catalog.packageFor(p.name, p.cmdline),
       ),
       title: Row(
         children: [
           Expanded(
-            child: Text(label,
-                maxLines: 1, overflow: TextOverflow.ellipsis),
+            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
           ),
           if (p.isSelf)
             const Padding(
@@ -307,7 +379,7 @@ class _ProcessPageState extends ConsumerState<ProcessPage> {
               fontWeight: FontWeight.w700,
               color: p.cpuPercent > 0.05
                   ? loadColor(context, p.cpuPercent)
-                  : Theme.of(context).colorScheme.onSurfaceVariant,
+                  : scheme.onSurfaceVariant,
             ),
           ),
           Text(
@@ -315,19 +387,23 @@ class _ProcessPageState extends ConsumerState<ProcessPage> {
             style: Theme.of(context)
                 .textTheme
                 .bodySmall
-                ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+                ?.copyWith(color: scheme.onSurfaceVariant),
           ),
         ],
       ),
     );
   }
 
-  void _showDetail(ProcInfo p, AppInfo? app) {
+  void _showDetail(ProcInfo p, AppInfo? app, AppCatalog catalog) {
     showModalBottomSheet(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
-      builder: (ctx) => _ProcessDetailSheet(proc: p, app: app),
+      builder: (ctx) => _ProcessDetailSheet(
+        proc: p,
+        app: app,
+        packageName: app?.packageName ?? catalog.packageFor(p.name, p.cmdline),
+      ),
     );
   }
 
@@ -339,6 +415,77 @@ class _ProcessPageState extends ConsumerState<ProcessPage> {
       builder: (ctx) => const _DiagnosticsSheet(),
     );
   }
+}
+
+/// 进程头像：优先应用图标，其次首字母，内核线程用内存图标。
+class _AppAvatar extends ConsumerWidget {
+  final bool kernel;
+  final String label;
+  final String? packageName;
+
+  const _AppAvatar({
+    required this.kernel,
+    required this.label,
+    this.packageName,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    Widget fallback;
+    if (kernel) {
+      fallback = Icon(Icons.memory, size: 22, color: scheme.onSurfaceVariant);
+    } else if (label.isEmpty) {
+      fallback = Icon(Icons.android, size: 22, color: scheme.onSurfaceVariant);
+    } else {
+      fallback = Text(
+        label.characters.first.toUpperCase(),
+        style: TextStyle(
+          color: scheme.onSurfaceVariant,
+          fontWeight: FontWeight.w700,
+          fontSize: 17,
+        ),
+      );
+    }
+
+    Widget content = fallback;
+    final pkg = packageName;
+    if (pkg != null && !kernel) {
+      final cached = IconRepository.instance.imageFor(pkg);
+      if (cached != null) {
+        content = _iconImage(cached);
+      } else {
+        content = FutureBuilder<ui.Image?>(
+          future: IconRepository.instance.load(pkg),
+          builder: (ctx, snap) {
+            final img = snap.data;
+            return img == null ? fallback : _iconImage(img);
+          },
+        );
+      }
+    }
+
+    return Container(
+      width: 42,
+      height: 42,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(9),
+        child: content,
+      ),
+    );
+  }
+
+  Widget _iconImage(ui.Image image) => RawImage(
+        image: image,
+        width: 34,
+        height: 34,
+        fit: BoxFit.contain,
+      );
 }
 
 /// 诊断面板：展示当前权限状态、生效通道与原始 `ps` 输出，便于排查提权通道问题。
@@ -455,8 +602,13 @@ class _DiagnosticsSheetState extends ConsumerState<_DiagnosticsSheet> {
 class _ProcessDetailSheet extends ConsumerStatefulWidget {
   final ProcInfo proc;
   final AppInfo? app;
+  final String? packageName;
 
-  const _ProcessDetailSheet({required this.proc, this.app});
+  const _ProcessDetailSheet({
+    required this.proc,
+    this.app,
+    this.packageName,
+  });
 
   @override
   ConsumerState<_ProcessDetailSheet> createState() =>
@@ -494,6 +646,14 @@ class _ProcessDetailSheetState extends ConsumerState<_ProcessDetailSheet> {
         children: [
           Row(
             children: [
+              _AppAvatar(
+                kernel: p.kernelThread,
+                label: app?.label.isNotEmpty == true
+                    ? app!.label
+                    : shortName(p.name),
+                packageName: widget.packageName,
+              ),
+              const SizedBox(width: 12),
               Expanded(
                 child: Text(
                   app?.label.isNotEmpty == true
@@ -534,9 +694,8 @@ class _ProcessDetailSheetState extends ConsumerState<_ProcessDetailSheet> {
             children: [
               Expanded(
                 child: FilledButton.tonalIcon(
-                  onPressed: _busy
-                      ? null
-                      : () => _kill(signal: 15, forceStop: false),
+                  onPressed:
+                      _busy ? null : () => _kill(signal: 15, forceStop: false),
                   icon: const Icon(Icons.bolt, size: 18),
                   label: const Text('终止 (SIGTERM)'),
                 ),
@@ -544,14 +703,15 @@ class _ProcessDetailSheetState extends ConsumerState<_ProcessDetailSheet> {
               const SizedBox(width: 8),
               Expanded(
                 child: FilledButton.icon(
-                  onPressed: _busy
-                      ? null
-                      : () => _kill(signal: 9, forceStop: false),
+                  onPressed:
+                      _busy ? null : () => _kill(signal: 9, forceStop: false),
                   icon: const Icon(Icons.power_settings_new, size: 18),
                   label: const Text('强杀'),
                   style: FilledButton.styleFrom(
-                    backgroundColor: Theme.of(context).colorScheme.errorContainer,
-                    foregroundColor: Theme.of(context).colorScheme.onErrorContainer,
+                    backgroundColor:
+                        Theme.of(context).colorScheme.errorContainer,
+                    foregroundColor:
+                        Theme.of(context).colorScheme.onErrorContainer,
                   ),
                 ),
               ),

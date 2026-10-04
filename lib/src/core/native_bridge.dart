@@ -246,6 +246,16 @@ class NativeBridge {
       return const [];
     }
   }
+
+  /// 获取应用图标（`data:image/png;base64,...`），无则返回 null。
+  Future<String?> icon(String packageName) async {
+    try {
+      return await _priv
+          .invokeMethod<String>('icon', {'packageName': packageName});
+    } catch (_) {
+      return null;
+    }
+  }
 }
 
 /// 已安装应用信息。
@@ -274,4 +284,38 @@ class AppInfo {
         versionName: j['versionName'] as String? ?? '',
         enabled: j['enabled'] as bool? ?? true,
       );
+}
+
+/// 应用目录：支持按 uid（进程归属）与按包名前缀（图标缓存）查询。
+class AppCatalog {
+  final Map<int, AppInfo> byUid;
+  final List<AppInfo> _byPackage;
+
+  AppCatalog(this.byUid, this._byPackage);
+
+  static final empty = AppCatalog(const {}, const []);
+
+  factory AppCatalog.from(List<AppInfo> apps) {
+    final byUid = <int, AppInfo>{};
+    for (final a in apps) {
+      byUid.putIfAbsent(a.uid, () => a);
+    }
+    final byPkg = [...apps]
+      ..sort((a, b) => b.packageName.length.compareTo(a.packageName.length));
+    return AppCatalog(byUid, byPkg);
+  }
+
+  AppInfo? byUidOrNull(int uid) => byUid[uid];
+
+  /// 依据进程名/命令行反查所属应用包名（用于图标缓存键）。
+  String? packageFor(String name, String cmdline) {
+    for (final a in _byPackage) {
+      final pkg = a.packageName;
+      if (pkg.isEmpty) continue;
+      if (name == pkg || name.startsWith(pkg) || cmdline.contains(pkg)) {
+        return pkg;
+      }
+    }
+    return null;
+  }
 }

@@ -167,13 +167,8 @@ class HardwareMonitor extends Notifier<HardwareState> {
   }
 }
 
-/// 已安装应用目录：uid -> AppInfo，用于把进程归属到应用。
-final appCatalogProvider =
-    FutureProvider<Map<int, AppInfo>>((ref) async {
+/// 已安装应用目录：支持按 uid 归属进程、按包名反查（用于图标）。
+final appCatalogProvider = FutureProvider<AppCatalog>((ref) async {
   final apps = await NativeBridge.instance.apps();
-  final map = <int, AppInfo>{};
-  for (final a in apps) {
-    map.putIfAbsent(a.uid, () => a);
-  }
-  return map;
+  return AppCatalog.from(apps);
 });
