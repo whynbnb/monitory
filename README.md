@@ -11,7 +11,7 @@ Flutter 负责界面，Rust 负责底层 `/proc`、`/sys` 数据采集，原生 
 
 **进程管理**
 - 进程 / 线程列表，CPU%、常驻内存、虚拟内存、状态、Nice、调度级别
-- 按 CPU / 内存 / 名称 / PID / 线程排序，搜索与筛选（仅应用 / 内核线程）
+- 按 CPU / 内存 / 名称 / PID / 线程排序，范围筛选（全部 / 应用 / 系统）与搜索，内核线程开关
 - 结束进程（SIGTERM / SIGKILL）、按包名强制停止
 - 进程详情：`/proc/<pid>/{status,cmdline,oom_score_adj}` 原文
 
@@ -105,9 +105,27 @@ flutter build apk --release
 flutter_rust_bridge_codegen generate
 ```
 
-> 注：本仓库的 `android/gradle.properties` 与 `android/settings.gradle.kts` 包含了一组
-> 本机代理 / 镜像配置（用于 `maven.google.com` 不可直连的环境）。在其它网络环境下可删除
-> `systemProp.*.proxy*` 这几行。
+### 应用图标
+
+主图源文件为 `design/icon_master.png`（1254×1254）。修改图标后执行（macOS 自带 Swift 即可，无第三方依赖）：
+
+```bash
+swift scripts/gen_icons.swift            # 或传入其它源图路径
+```
+
+脚本会按 Android 平台要求生成：
+
+- **自适应图标**（API 26+）：`mipmap-anydpi-v26/ic_launcher*.xml` + 各密度的
+  `ic_launcher_foreground.png`（108dp 画布，主体收在 66dp 安全圆内，适配任意形状的启动器遮罩）
+  与 `ic_launcher_monochrome.png`（Android 13+ 主题图标剪影层）；
+- **旧版图标**（API 24-25）：各密度 `ic_launcher.png`（圆角方形）与 `ic_launcher_round.png`（圆形）；
+- **商店图标**：`design/play_store_icon_512.png`（512×512）。
+
+背景色定义在 `res/values/colors.xml` 的 `ic_launcher_background`。
+
+> 注：仓库内不包含任何代理或镜像配置。网络受限时，可通过环境变量或本机
+> `~/.gradle/gradle.properties` 传入代理（如 `GRADLE_OPTS="-Dhttps.proxyHost=... -Dhttps.proxyPort=..."`），
+> 不要把本机专属配置提交进仓库。
 
 ## 说明
 
