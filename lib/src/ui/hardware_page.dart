@@ -35,27 +35,82 @@ class HardwarePage extends ConsumerWidget {
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
-        children: [
-          _deviceCard(context, hw, state.display),
-          const SizedBox(height: Dim.gapL),
-          _systemSection(context, hw.system),
-          const SizedBox(height: Dim.gapL),
-          _cpuSection(context, hw.cpu),
-          const SizedBox(height: Dim.gapL),
-          _memorySection(context, hw.mem),
-          const SizedBox(height: Dim.gapL),
-          _storageSection(context, hw.storages),
-          const SizedBox(height: Dim.gapL),
-          _batterySection(context, hw.battery),
-          const SizedBox(height: Dim.gapL),
-          _networkSection(context, hw.nets),
-          if (state.display != null) ...[
-            const SizedBox(height: Dim.gapL),
-            _displaySection(context, state.display!),
-          ],
-        ],
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          // 手机竖屏：单列滚动。
+          if (constraints.maxWidth < Breakpoints.expanded) {
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+              children: [
+                _deviceCard(context, hw, state.display),
+                const SizedBox(height: Dim.gapL),
+                _systemSection(context, hw.system),
+                const SizedBox(height: Dim.gapL),
+                _cpuSection(context, hw.cpu),
+                const SizedBox(height: Dim.gapL),
+                _memorySection(context, hw.mem),
+                const SizedBox(height: Dim.gapL),
+                _storageSection(context, hw.storages),
+                const SizedBox(height: Dim.gapL),
+                _batterySection(context, hw.battery),
+                const SizedBox(height: Dim.gapL),
+                _networkSection(context, hw.nets),
+                if (state.display != null) ...[
+                  const SizedBox(height: Dim.gapL),
+                  _displaySection(context, state.display!),
+                ],
+              ],
+            );
+          }
+
+          // 横屏平板：设备卡片占满整行，下方信息分两列。
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
+            child: ContentWidth(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _deviceCard(context, hw, state.display),
+                  const SizedBox(height: Dim.gapL),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _systemSection(context, hw.system),
+                            const SizedBox(height: Dim.gapL),
+                            _cpuSection(context, hw.cpu),
+                            if (state.display != null) ...[
+                              const SizedBox(height: Dim.gapL),
+                              _displaySection(context, state.display!),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: Dim.gapL),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _memorySection(context, hw.mem),
+                            const SizedBox(height: Dim.gapL),
+                            _storageSection(context, hw.storages),
+                            const SizedBox(height: Dim.gapL),
+                            _batterySection(context, hw.battery),
+                            const SizedBox(height: Dim.gapL),
+                            _networkSection(context, hw.nets),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -118,7 +173,7 @@ class HardwarePage extends ConsumerWidget {
 
   Widget _systemSection(BuildContext context, SystemInfo s) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SectionHeader('系统', icon: Icons.info_outline),
         Panel(
@@ -148,7 +203,7 @@ class HardwarePage extends ConsumerWidget {
 
   Widget _cpuSection(BuildContext context, CpuInfo c) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SectionHeader('处理器', icon: Icons.developer_board),
         Panel(
@@ -212,7 +267,7 @@ class HardwarePage extends ConsumerWidget {
 
   Widget _memorySection(BuildContext context, MemInfo m) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SectionHeader('内存', icon: Icons.memory),
         Panel(
@@ -237,7 +292,7 @@ class HardwarePage extends ConsumerWidget {
 
   Widget _storageSection(BuildContext context, List<StorageInfo> list) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SectionHeader('存储', icon: Icons.storage),
         for (final s in list)
@@ -266,8 +321,11 @@ class HardwarePage extends ConsumerWidget {
                   const SizedBox(height: 10),
                   MetricBar(value: s.usedPercent, height: 8),
                   const SizedBox(height: 6),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  // 横屏双列时列宽较窄，用 Wrap 避免长文本溢出。
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    spacing: 12,
+                    runSpacing: 2,
                     children: [
                       Text('已用 ${Fmt.kb(s.usedKb)}',
                           style: Theme.of(context).textTheme.bodySmall),
@@ -287,7 +345,7 @@ class HardwarePage extends ConsumerWidget {
 
   Widget _batterySection(BuildContext context, BatteryInfo b) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SectionHeader('电池', icon: Icons.battery_charging_full),
         Panel(
@@ -318,7 +376,7 @@ class HardwarePage extends ConsumerWidget {
 
   Widget _networkSection(BuildContext context, List<NetInterface> list) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SectionHeader('网络接口', icon: Icons.wifi),
         for (final n in list)
@@ -367,7 +425,7 @@ class HardwarePage extends ConsumerWidget {
 
   Widget _displaySection(BuildContext context, DisplayMetricsInfo d) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SectionHeader('显示', icon: Icons.aspect_ratio),
         Panel(

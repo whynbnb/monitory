@@ -2,6 +2,33 @@ import 'package:flutter/material.dart';
 
 import 'theme.dart';
 
+/// 窗口尺寸断点（参考 Material 3 窗口尺寸分级）。
+class Breakpoints {
+  /// 紧凑（手机竖屏）< 600 ≤ 中等（折叠屏 / 小平板）< 840 ≤ 扩展（横屏平板）< 1200 ≤ 大屏。
+  static const medium = 600.0;
+  static const expanded = 840.0;
+  static const large = 1200.0;
+}
+
+/// 限定内容最大宽度并水平居中，避免超宽屏上卡片被过度拉伸。
+class ContentWidth extends StatelessWidget {
+  final Widget child;
+  final double maxWidth;
+
+  const ContentWidth({super.key, required this.child, this.maxWidth = 1440});
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: maxWidth),
+        child: SizedBox(width: double.infinity, child: child),
+      ),
+    );
+  }
+}
+
 /// 分区标题。
 class SectionHeader extends StatelessWidget {
   final String title;

@@ -99,29 +99,86 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
-        children: [
-          const _PrivilegeBanner(),
-          const SizedBox(height: Dim.gap),
-          _overview(proc, hw),
-          const SizedBox(height: Dim.gapL),
-          _cpuSection(proc, hw),
-          const SizedBox(height: Dim.gapL),
-          _realtimeCharts(),
-          const SizedBox(height: Dim.gapL),
-          _memorySection(proc, hw),
-          if (hw != null) ...[
-            const SizedBox(height: Dim.gapL),
-            _storageSection(hw),
-            const SizedBox(height: Dim.gapL),
-            _networkSection(hw),
-            const SizedBox(height: Dim.gapL),
-            _batterySection(hw),
-          ],
-          const SizedBox(height: Dim.gapL),
-          _topProcesses(proc),
-        ],
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          // 手机竖屏：单列滚动。
+          if (constraints.maxWidth < Breakpoints.expanded) {
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+              children: [
+                const _PrivilegeBanner(),
+                const SizedBox(height: Dim.gap),
+                _overview(proc, hw),
+                const SizedBox(height: Dim.gapL),
+                _cpuSection(proc, hw),
+                const SizedBox(height: Dim.gapL),
+                _realtimeCharts(),
+                const SizedBox(height: Dim.gapL),
+                _memorySection(proc, hw),
+                if (hw != null) ...[
+                  const SizedBox(height: Dim.gapL),
+                  _storageSection(hw),
+                  const SizedBox(height: Dim.gapL),
+                  _networkSection(hw),
+                  const SizedBox(height: Dim.gapL),
+                  _batterySection(hw),
+                ],
+                const SizedBox(height: Dim.gapL),
+                _topProcesses(proc),
+              ],
+            );
+          }
+
+          // 横屏平板：顶部状态条与概览占满整行，下方双列排布。
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
+            child: ContentWidth(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const _PrivilegeBanner(),
+                  const SizedBox(height: Dim.gap),
+                  _overview(proc, hw),
+                  const SizedBox(height: Dim.gapL),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _cpuSection(proc, hw),
+                            const SizedBox(height: Dim.gapL),
+                            _realtimeCharts(),
+                            const SizedBox(height: Dim.gapL),
+                            _memorySection(proc, hw),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: Dim.gapL),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (hw != null) ...[
+                              _storageSection(hw),
+                              const SizedBox(height: Dim.gapL),
+                              _networkSection(hw),
+                              const SizedBox(height: Dim.gapL),
+                              _batterySection(hw),
+                              const SizedBox(height: Dim.gapL),
+                            ],
+                            _topProcesses(proc),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -175,45 +232,68 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     required Color color,
     String? display,
   }) {
+    final scheme = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final ring = SizedBox(
+      width: 54,
+      height: 54,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          CircularProgressIndicator(
+            value: (value / 100).clamp(0, 1).toDouble(),
+            strokeWidth: 5,
+            backgroundColor: scheme.surfaceContainerHighest,
+            valueColor: AlwaysStoppedAnimation(color),
+          ),
+          Text(
+            display ?? '${Fmt.num2(value, digits: 0)}%',
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+          ),
+        ],
+      ),
+    );
+    Widget info({required bool start}) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment:
+            start ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+        children: [
+          Text(title, style: tt.labelMedium),
+          const SizedBox(height: 2),
+          Text(
+            sub,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: tt.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+          ),
+        ],
+      );
+    }
+
     return Expanded(
       child: Panel(
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
-        child: Column(
-          children: [
-            SizedBox(
-              width: 54,
-              height: 54,
-              child: Stack(
-                alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            // 横屏平板上卡片变宽，改为横向排布避免空旷。
+            if (constraints.maxWidth >= 170) {
+              return Row(
                 children: [
-                  CircularProgressIndicator(
-                    value: (value / 100).clamp(0, 1).toDouble(),
-                    strokeWidth: 5,
-                    backgroundColor:
-                        Theme.of(context).colorScheme.surfaceContainerHighest,
-                    valueColor: AlwaysStoppedAnimation(color),
-                  ),
-                  Text(
-                    display ?? '${Fmt.num2(value, digits: 0)}%',
-                    style: const TextStyle(
-                        fontSize: 12, fontWeight: FontWeight.w700),
-                  ),
+                  ring,
+                  const SizedBox(width: 10),
+                  Expanded(child: info(start: true)),
                 ],
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(title,
-                style: Theme.of(context).textTheme.labelMedium),
-            const SizedBox(height: 2),
-            Text(
-              sub,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-            ),
-          ],
+              );
+            }
+            return Column(
+              children: [
+                ring,
+                const SizedBox(height: 8),
+                info(start: false),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -222,7 +302,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
   Widget _cpuSection(ProcessSnapshot proc, HardwareSnapshot? hw) {
     final cores = proc.perCorePercent;
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SectionHeader(
           'CPU 核心',
@@ -295,7 +375,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
 
   Widget _realtimeCharts() {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SectionHeader('实时曲线', subtitle: '最近约 2 分钟', icon: Icons.show_chart),
         Panel(
@@ -352,7 +432,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
   Widget _memorySection(ProcessSnapshot proc, HardwareSnapshot? hw) {
     final m = proc.mem;
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SectionHeader('内存', icon: Icons.memory),
         Panel(
@@ -405,7 +485,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     final stores = hw.storages.where((s) => s.totalKb > 0).take(4).toList();
     if (stores.isEmpty) return const SizedBox.shrink();
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SectionHeader('存储', icon: Icons.storage),
         for (final s in stores)
@@ -434,13 +514,17 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                   const SizedBox(height: 10),
                   MetricBar(value: s.usedPercent, height: 8),
                   const SizedBox(height: 6),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  // 横屏双列时列宽较窄，用 Wrap 避免长文本溢出。
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    spacing: 12,
+                    runSpacing: 2,
                     children: [
                       Text('已用 ${Fmt.kb(s.usedKb)}',
                           style: Theme.of(context).textTheme.bodySmall),
                       Text('可用 ${Fmt.kb(s.availKb)}  /  ${Fmt.kb(s.totalKb)}',
-                          style: Theme.of(context).textTheme.bodySmall),    ],
+                          style: Theme.of(context).textTheme.bodySmall),
+                    ],
                   ),
                 ],
               ),
@@ -453,7 +537,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
   Widget _networkSection(HardwareSnapshot hw) {
     if (hw.nets.isEmpty) return const SizedBox.shrink();
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SectionHeader('网络', subtitle: '本机接口', icon: Icons.wifi),
         Panel(
@@ -537,7 +621,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     final b = hw.battery;
     if (!b.present) return const SizedBox.shrink();
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SectionHeader('电池', icon: Icons.battery_full),
         Panel(
@@ -570,7 +654,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     final top = list.take(6).where((p) => p.cpuPercent > 0).toList();
     if (top.isEmpty) return const SizedBox.shrink();
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SectionHeader('CPU 占用 TOP', icon: Icons.leaderboard),
         Panel(

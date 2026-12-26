@@ -87,75 +87,137 @@ class _PrivilegePageState extends ConsumerState<PrivilegePage> {
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-        children: [
-          Panel(
-            child: Row(
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          // 手机竖屏：单列滚动。
+          if (constraints.maxWidth < Breakpoints.expanded) {
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
               children: [
-                Icon(
-                  st.elevated ? Icons.verified_user : Icons.shield_outlined,
-                  size: 32,
-                  color: Theme.of(context).colorScheme.primary,
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
+                _statusPanel(st),
+                const SizedBox(height: Dim.gapL),
+                const SectionHeader('可用通道',
+                    subtitle: '应用会自动选择能力最高的可用通道',
+                    icon: Icons.lock_open),
+                for (final p in st.providers) _providerCard(p),
+                if (st.providers.isEmpty)
+                  const Panel(child: Text('正在探测通道…')),
+                const SizedBox(height: Dim.gapL),
+                const SectionHeader('使用说明', icon: Icons.help_outline),
+                _helpPanel(),
+              ],
+            );
+          }
+
+          // 横屏平板：左侧当前状态与可用通道，右侧使用说明。
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
+            child: ContentWidth(
+              maxWidth: 1280,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _statusPanel(st),
+                  const SizedBox(height: Dim.gapL),
+                  Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('当前生效：${st.activeName}',
-                          style: Theme.of(context).textTheme.titleMedium),
-                      const SizedBox(height: 2),
-                      Text(
-                        st.elevated
-                            ? '已获得提权，可查看并管理全部进程'
-                            : '当前为普通权限，仅能查看本应用与部分系统信息',
-                        style: Theme.of(context).textTheme.bodySmall,
+                      Expanded(
+                        flex: 5,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const SectionHeader('可用通道',
+                                subtitle: '应用会自动选择能力最高的可用通道',
+                                icon: Icons.lock_open),
+                            for (final p in st.providers) _providerCard(p),
+                            if (st.providers.isEmpty)
+                              const Panel(child: Text('正在探测通道…')),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 24),
+                      Expanded(
+                        flex: 4,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const SectionHeader('使用说明',
+                                icon: Icons.help_outline),
+                            _helpPanel(),
+                          ],
+                        ),
                       ),
                     ],
                   ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _statusPanel(PrivilegeStatus st) {
+    return Panel(
+      child: Row(
+        children: [
+          Icon(
+            st.elevated ? Icons.verified_user : Icons.shield_outlined,
+            size: 32,
+            color: Theme.of(context).colorScheme.primary,
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('当前生效：${st.activeName}',
+                    style: Theme.of(context).textTheme.titleMedium),
+                const SizedBox(height: 2),
+                Text(
+                  st.elevated
+                      ? '已获得提权，可查看并管理全部进程'
+                      : '当前为普通权限，仅能查看本应用与部分系统信息',
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
             ),
           ),
-          const SizedBox(height: Dim.gapL),
-          const SectionHeader('可用通道',
-              subtitle: '应用会自动选择能力最高的可用通道', icon: Icons.lock_open),
-          for (final p in st.providers) _providerCard(p),
-          if (st.providers.isEmpty)
-            const Panel(child: Text('正在探测通道…')),
-          const SizedBox(height: Dim.gapL),
-          const SectionHeader('使用说明', icon: Icons.help_outline),
-          Panel(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: const [
-                _HelpItem(
-                  title: 'Shizuku（推荐）',
-                  body:
-                      '安装 Shizuku 并按其引导（无线调试或 root）启动服务。回到本页点击“请求授权”，'
-                      '在弹窗中允许即可获得 shell 权限。',
-                ),
-                _HelpItem(
-                  title: 'Dhizuku',
-                  body:
-                      '适用于已通过 Dhizuku 将本应用设为 Device Owner / Profile Owner 的设备。'
-                      '初始化后在本页授权，可获得设备策略级能力。',
-                ),
-                _HelpItem(
-                  title: 'ADB',
-                  body:
-                      '在开发者选项中开启“无线调试”，或由电脑执行 adb tcpip 5555 并 adb connect。'
-                      '首次需在弹窗中查看并信任本应用公钥。',
-                ),
-                _HelpItem(
-                  title: '普通权限',
-                  body:
-                      '不做任何提权也能读取 CPU / 内存 / 存储 / 电池 / 网络 / 传感器等硬件信息，'
-                      '以及本应用的进程。其它应用进程仅能看到有限字段。',
-                ),
-              ],
-            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _helpPanel() {
+    return Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: const [
+          _HelpItem(
+            title: 'Shizuku（推荐）',
+            body:
+                '安装 Shizuku 并按其引导（无线调试或 root）启动服务。回到本页点击“请求授权”，'
+                '在弹窗中允许即可获得 shell 权限。',
+          ),
+          _HelpItem(
+            title: 'Dhizuku',
+            body:
+                '适用于已通过 Dhizuku 将本应用设为 Device Owner / Profile Owner 的设备。'
+                '初始化后在本页授权，可获得设备策略级能力。',
+          ),
+          _HelpItem(
+            title: 'ADB',
+            body:
+                '在开发者选项中开启“无线调试”，或由电脑执行 adb tcpip 5555 并 adb connect。'
+                '首次需在弹窗中查看并信任本应用公钥。',
+          ),
+          _HelpItem(
+            title: '普通权限',
+            body:
+                '不做任何提权也能读取 CPU / 内存 / 存储 / 电池 / 网络 / 传感器等硬件信息，'
+                '以及本应用的进程。其它应用进程仅能看到有限字段。',
           ),
         ],
       ),

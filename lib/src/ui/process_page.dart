@@ -35,6 +35,15 @@ extension on ProcScope {
       };
 }
 
+/// 双窗格模式下当前选中的进程及其归属应用信息。
+class _ProcSelection {
+  final ProcInfo proc;
+  final AppInfo? app;
+  final String? packageName;
+
+  const _ProcSelection({required this.proc, this.app, this.packageName});
+}
+
 class ProcessPage extends ConsumerStatefulWidget {
   const ProcessPage({super.key});
 
@@ -53,6 +62,9 @@ class _ProcessPageState extends ConsumerState<ProcessPage> {
 
   /// 顶部统计/搜索/筛选是否展开。仅当列表位于最顶部时展开。
   bool _headerExpanded = true;
+
+  /// 横屏平板双窗格模式下右侧详情所对应的进程。
+  _ProcSelection? _selected;
 
   @override
   void initState() {
@@ -141,35 +153,102 @@ class _ProcessPageState extends ConsumerState<ProcessPage> {
       ),
       body: procState.snapshot == null
           ? const Center(child: CircularProgressIndicator())
-          : _body(procState.snapshot!, catalog),
+          : LayoutBuilder(
+              builder: (context, constraints) {
+                final snap = procState.snapshot!;
+                // 横屏平板：列表 + 详情双窗格；手机竖屏：单列表 + 底部弹层。
+                if (constraints.maxWidth >= Breakpoints.expanded) {
+                  return _wideBody(snap, catalog);
+                }
+                return _body(snap, catalog);
+              },
+            ),
+    );
+  }
+
+  /// 可折叠头部：展开时按自然高度显示，折叠时收为 0，用 AnimatedSize 平滑过渡。
+  Widget _header(ProcessSnapshot snap) {
+    return ClipRect(
+      child: AnimatedSize(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        alignment: Alignment.topCenter,
+        child: _headerExpanded
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _summary(snap),
+                  _toolbar(),
+                  const Divider(height: 1),
+                ],
+              )
+            : const SizedBox(width: double.infinity),
+      ),
     );
   }
 
   Widget _body(ProcessSnapshot snap, AppCatalog catalog) {
-    // 展开时按自然高度显示，折叠时收为 0；用 AnimatedSize 平滑过渡。
     // 折叠后仅列表可见，且列表始终贴顶（不会在下方留白）。
     return Column(
       children: [
-        ClipRect(
-          child: AnimatedSize(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            alignment: Alignment.topCenter,
-            child: _headerExpanded
-                ? Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _summary(snap),
-                      _toolbar(),
-                      const Divider(height: 1),
-                    ],
-                  )
-                : const SizedBox(width: double.infinity),
-          ),
-        ),
+        _header(snap),
         Expanded(child: _list(snap, catalog)),
       ],
     );
+  }
+
+  Widget _wideBody(ProcessSnapshot snap, AppCatalog catalog) {
+    return Row(
+      children: [
+        Expanded(
+          flex: 5,
+          child: Column(
+            children: [
+              _header(snap),
+              Expanded(child: _list(snap, catalog, twoPane: true)),
+            ],
+          ),
+        ),
+        const VerticalDivider(width: 1),
+        Expanded(flex: 4, child: _detailPane(snap)),
+      ],
+    );
+  }
+
+  Widget _detailPane(ProcessSnapshot snap) {
+    final sel = _selected;
+    if (sel == null) {
+      return const EmptyHint(
+        icon: Icons.ads_click,
+        title: '选择进程查看详情',
+        message: '点击左侧列表中的进程，在此查看详情并执行操作',
+      );
+    }
+    // 尽量使用最新一次采样的进程信息（CPU、内存等随刷新更新）。
+    var proc = sel.proc;
+    for (final p in snap.processes) {
+      if (p.pid == proc.pid) {
+        proc = p;
+        break;
+      }
+    }
+    return _ProcessDetailView(
+      key: ValueKey(proc.pid),
+      proc: proc,
+      app: sel.app,
+      packageName: sel.packageName,
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+    );
+  }
+
+  void _select(ProcInfo p, AppInfo? app, AppCatalog catalog) {
+    setState(() {
+      _selected = _ProcSelection(
+        proc: p,
+        app: app,
+        packageName: app?.packageName ?? catalog.packageFor(p.name, p.cmdline),
+      );
+    });
   }
 
   Widget _summary(ProcessSnapshot snap) {
@@ -312,7 +391,7 @@ class _ProcessPageState extends ConsumerState<ProcessPage> {
     );
   }
 
-  Widget _list(ProcessSnapshot snap, AppCatalog catalog) {
+  Widget _list(ProcessSnapshot snap, AppCatalog catalog, {bool twoPane = false}) {
     final list = _filtered(snap, catalog);
     if (list.isEmpty) {
       final hiddenByFilter = snap.processes.isNotEmpty;
@@ -332,21 +411,27 @@ class _ProcessPageState extends ConsumerState<ProcessPage> {
         itemCount: list.length,
         padding: EdgeInsets.zero,
         separatorBuilder: (_, _) => const Divider(indent: 76, height: 1),
-        itemBuilder: (context, i) => _row(list[i], catalog),
+        itemBuilder: (context, i) => _row(list[i], catalog, twoPane: twoPane),
       ),
     );
   }
 
-  Widget _row(ProcInfo p, AppCatalog catalog) {
+  Widget _row(ProcInfo p, AppCatalog catalog, {bool twoPane = false}) {
     final scheme = Theme.of(context).colorScheme;
     final app = catalog.byUidOrNull(p.uid);
     final label = app?.label.isNotEmpty == true ? app!.label : shortName(p.name);
     final sub = StringBuffer('PID ${p.pid}');
     if (p.uid >= 0) sub.write('  ·  UID ${p.uid}');
     if (p.threads > 0) sub.write('  ·  ${p.threads} 线程');
+    final selected = twoPane && _selected?.proc.pid == p.pid;
 
     return ListTile(
-      onTap: () => _showDetail(p, app, catalog),
+      selected: selected,
+      selectedTileColor: scheme.primary.withValues(alpha: 0.10),
+      selectedColor: scheme.primary,
+      onTap: twoPane
+          ? () => _select(p, app, catalog)
+          : () => _showDetail(p, app, catalog),
       leading: _AppAvatar(
         kernel: p.kernelThread,
         label: label,
@@ -399,6 +484,8 @@ class _ProcessPageState extends ConsumerState<ProcessPage> {
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
+      // 平板上限制弹层宽度并水平居中，避免横跨整块屏幕。
+      constraints: _sheetConstraints(context),
       builder: (ctx) => _ProcessDetailSheet(
         proc: p,
         app: app,
@@ -412,9 +499,15 @@ class _ProcessPageState extends ConsumerState<ProcessPage> {
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
+      constraints: _sheetConstraints(context),
       builder: (ctx) => const _DiagnosticsSheet(),
     );
   }
+
+  BoxConstraints _sheetConstraints(BuildContext context) => BoxConstraints(
+        maxWidth: 640,
+        maxHeight: MediaQuery.sizeOf(context).height,
+      );
 }
 
 /// 进程头像：优先应用图标，其次首字母，内核线程用内存图标。
@@ -599,7 +692,8 @@ class _DiagnosticsSheetState extends ConsumerState<_DiagnosticsSheet> {
   }
 }
 
-class _ProcessDetailSheet extends ConsumerStatefulWidget {
+/// 手机端的进程详情底部弹层。
+class _ProcessDetailSheet extends StatelessWidget {
   final ProcInfo proc;
   final AppInfo? app;
   final String? packageName;
@@ -611,11 +705,45 @@ class _ProcessDetailSheet extends ConsumerStatefulWidget {
   });
 
   @override
-  ConsumerState<_ProcessDetailSheet> createState() =>
-      _ProcessDetailSheetState();
+  Widget build(BuildContext context) {
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.7,
+      maxChildSize: 0.95,
+      minChildSize: 0.4,
+      builder: (ctx, scroll) => _ProcessDetailView(
+        proc: proc,
+        app: app,
+        packageName: packageName,
+        controller: scroll,
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
+      ),
+    );
+  }
 }
 
-class _ProcessDetailSheetState extends ConsumerState<_ProcessDetailSheet> {
+/// 进程详情内容：手机端嵌入底部弹层，横屏平板嵌入右侧详情窗格。
+class _ProcessDetailView extends ConsumerStatefulWidget {
+  final ProcInfo proc;
+  final AppInfo? app;
+  final String? packageName;
+  final ScrollController? controller;
+  final EdgeInsetsGeometry padding;
+
+  const _ProcessDetailView({
+    super.key,
+    required this.proc,
+    this.app,
+    this.packageName,
+    this.controller,
+    this.padding = const EdgeInsets.fromLTRB(20, 0, 20, 32),
+  });
+
+  @override
+  ConsumerState<_ProcessDetailView> createState() => _ProcessDetailViewState();
+}
+
+class _ProcessDetailViewState extends ConsumerState<_ProcessDetailView> {
   String? _detail;
   bool _busy = false;
 
@@ -626,8 +754,12 @@ class _ProcessDetailSheetState extends ConsumerState<_ProcessDetailSheet> {
   }
 
   Future<void> _loadDetail() async {
-    final txt = await processDetail(pid: widget.proc.pid);
-    if (mounted) setState(() => _detail = txt);
+    try {
+      final txt = await processDetail(pid: widget.proc.pid);
+      if (mounted) setState(() => _detail = txt);
+    } catch (e) {
+      if (mounted) setState(() => _detail = '读取失败：$e');
+    }
   }
 
   @override
@@ -635,14 +767,9 @@ class _ProcessDetailSheetState extends ConsumerState<_ProcessDetailSheet> {
     final p = widget.proc;
     final app = widget.app;
     final elevated = ref.watch(privilegeProvider).elevated;
-    return DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.7,
-      maxChildSize: 0.95,
-      minChildSize: 0.4,
-      builder: (ctx, scroll) => ListView(
-        controller: scroll,
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
+    return ListView(
+        controller: widget.controller,
+        padding: widget.padding,
         children: [
           Row(
             children: [
@@ -755,7 +882,6 @@ class _ProcessDetailSheetState extends ConsumerState<_ProcessDetailSheet> {
                   ),
           ),
         ],
-      ),
     );
   }
 
