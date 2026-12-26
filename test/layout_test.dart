@@ -11,6 +11,7 @@ import 'package:monitory/src/rust/api.dart';
 import 'package:monitory/src/rust/hardware.dart';
 import 'package:monitory/src/rust/proc.dart';
 import 'package:monitory/src/state/app_state.dart';
+import 'package:monitory/src/ui/about_page.dart';
 import 'package:monitory/src/ui/theme.dart';
 import 'package:monitory/src/ui/widgets.dart';
 
@@ -449,6 +450,42 @@ void main() {
     for (final tab in const ['进程', '硬件', '权限', '总览']) {
       await _openTab(tester, tab);
       expect(tester.takeException(), isNull, reason: tab);
+    }
+  });
+
+  testWidgets('关于页面：手机与横屏平板均展示完整信息且不溢出', (tester) async {
+    for (final size in const [Size(412, 915), Size(1280, 800)]) {
+      await _pumpAt(tester, size);
+      await tester.tap(find.byTooltip('关于'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('关于'), findsOneWidget);
+      expect(find.text(kUpstreamUrl), findsWidgets);
+      expect(find.textContaining('GPL-3.0'), findsWidgets);
+      expect(tester.takeException(), isNull, reason: '$size about');
+
+      // 完整许可证可正常读取并展示。
+      final licenseBtn = find.text('查看完整许可证');
+      if (size.width < 840) {
+        await tester.dragUntilVisible(
+          licenseBtn,
+          find.descendant(
+            of: find.byType(AboutPage),
+            matching: find.byType(ListView),
+          ),
+          const Offset(0, -300),
+        );
+      }
+      await tester.ensureVisible(licenseBtn);
+      await tester.pump();
+      await tester.tap(licenseBtn);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.textContaining('GNU GENERAL PUBLIC LICENSE'), findsOneWidget);
+      expect(tester.takeException(), isNull, reason: '$size license');
+
+      // 重置整棵树，避免下一轮复用当前路由与弹窗。
+      await tester.pumpWidget(const SizedBox());
     }
   });
 

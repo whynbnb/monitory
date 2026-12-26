@@ -5,6 +5,7 @@ import '../rust/api.dart';
 import '../rust/hardware.dart';
 import '../state/app_state.dart';
 import '../util/format.dart';
+import 'about_page.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -96,6 +97,13 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
               ref.read(hardwareProvider.notifier).tick();
             },
             icon: const Icon(Icons.refresh),
+          ),
+          IconButton(
+            tooltip: '关于',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const AboutPage()),
+            ),
+            icon: const Icon(Icons.info_outline),
           ),
         ],
       ),

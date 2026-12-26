@@ -128,6 +128,28 @@ class DisplayMetricsInfo {
       );
 }
 
+/// 应用自身构建信息（由 Android 侧提供）。
+class AppBuildInfo {
+  final String packageName;
+  final String versionName;
+  final int versionCode;
+  final String label;
+
+  const AppBuildInfo({
+    required this.packageName,
+    required this.versionName,
+    required this.versionCode,
+    required this.label,
+  });
+
+  factory AppBuildInfo.fromJson(Map<String, dynamic> j) => AppBuildInfo(
+        packageName: j['packageName'] as String? ?? '',
+        versionName: j['versionName'] as String? ?? '',
+        versionCode: (j['versionCode'] as num?)?.toInt() ?? 0,
+        label: j['label'] as String? ?? '',
+      );
+}
+
 /// 与 Android 原生层（Shizuku/Dhizuku/adb/root）通信的桥。
 class NativeBridge {
   NativeBridge._();
@@ -230,6 +252,26 @@ class NativeBridge {
       return DisplayMetricsInfo.fromJson(jsonDecode(raw) as Map<String, dynamic>);
     } catch (_) {
       return null;
+    }
+  }
+
+  /// 应用自身的包名、版本与名称。
+  Future<AppBuildInfo?> appInfo() async {
+    try {
+      final raw = await _sys.invokeMethod<String>('appInfo');
+      if (raw == null) return null;
+      return AppBuildInfo.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 用系统浏览器打开 http/https 链接。
+  Future<bool> openUrl(String url) async {
+    try {
+      return await _sys.invokeMethod<bool>('openUrl', {'url': url}) ?? false;
+    } catch (_) {
+      return false;
     }
   }
 
